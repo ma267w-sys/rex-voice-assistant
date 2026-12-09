@@ -1,4 +1,5 @@
 import ctypes
+import json
 import os
 import re
 import queue
@@ -22,12 +23,19 @@ SILENCE_CHUNKS = 6
 MAX_CHUNKS = 100
 HIDE = 0x08000000
 
-GAME_PATHS = {
-    "Blur": r"H:\blur\Blur\Blur.exe",
-    "PES 21": r"H:\eFootball PES 2021\PES2021.exe",
-    "GTA 5": r"H:\gta vv\Grand Theft Auto V Legacy\PlayGTAV.bat",
-    "Mortal Kombat": r"F:\Mortal Kombat 11\Binaries\Retail\MK11.exe",
-}
+# Game paths live in games.json next to this file (not uploaded to GitHub).
+# Format: {"Blur": "C:\\path\\to\\Blur.exe", "PES 21": "...", "GTA 5": "...", "Mortal Kombat": "..."}
+GAMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "games.json")
+
+def load_game_paths():
+    try:
+        with open(GAMES_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:
+        print("Could not read games.json:", e)
+        return {}
+
+GAME_PATHS = load_game_paths()
 
 recognizer = sr.Recognizer()
 speech_queue = queue.Queue()
@@ -118,7 +126,10 @@ def open_app(spoken_name, search_name):
     threading.Thread(target=open_from_start, args=(search_name,), daemon=True).start()
 
 def open_game(spoken_name):
-    path = GAME_PATHS[spoken_name]
+    path = GAME_PATHS.get(spoken_name)
+    if not path:
+        speak("I do not have a path for " + spoken_name + " yet")
+        return
     speak("OK engineer Marwan, opening " + spoken_name)
     if not os.path.exists(path):
         print("Game file not found:", path)
@@ -599,8 +610,77 @@ def internet_watcher():
         first_check = False if (ok or fails >= 2) else first_check
         time.sleep(3)
 
-print("Welcome Marwan! Rex is online.")
-speak("Welcome engineer Marwan. Rex is online. What would you like to do now?")
+# ---------------- User name (asked once, then remembered) ----------------
+
+NAME_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "user_name.txt")
+YES_WORDS = {"yes", "yeah", "yep", "yup", "yea", "yas", "yees", "correct", "right", "sure", "ok", "okay", "ya", "yah", "es", "ass", "yis", "jes"}
+NO_WORDS = {"no", "nope", "nah", "wrong", "not", "know", "now", "nay", "naw", "noo"}
+
+def load_user_name():
+    try:
+        with open(NAME_FILE, encoding="utf-8") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+def save_user_name(name):
+    try:
+        with open(NAME_FILE, "w", encoding="utf-8") as f:
+            f.write(name)
+    except Exception as e:
+        print("Could not save the name:", e)
+
+def listen_once(seconds=5):
+    # records a fixed number of seconds and returns what Google heard (used only for the name question)
+    recording = sd.rec(int(seconds * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="int16")
+    sd.wait()
+    audio = sr.AudioData(recording.tobytes(), SAMPLE_RATE, 2)
+    try:
+        return norm(recognizer.recognize_google(audio, language="en-US"))
+    except Exception:
+        return ""
+
+def wait_for_speech():
+    time.sleep(0.5)
+    while not speech_queue.empty():
+        time.sleep(0.2)
+    time.sleep(2.5)
+
+def clean_name(text):
+    for prefix in ("my name is ", "my name's ", "i am ", "i'm ", "im ", "it is ", "it's ", "this is ", "call me "):
+        if text.startswith(prefix):
+            text = text[len(prefix):]
+    return text.strip().title()
+
+def ask_user_name():
+    # asked only when no name is saved yet; the microphone is not used by the main loop at this point
+    speak("Hello! I am Rex. What's your name?")
+    wait_for_speech()
+    for _ in range(5):
+        heard = listen_once(5)
+        name = clean_name(heard)
+        if not name:
+            speak("Sorry, I did not catch that. What's your name?")
+            wait_for_speech()
+            continue
+        speak("Did you say " + name + "? Say yes or no")
+        wait_for_speech()
+        answer = listen_once(4).split()
+        if any(w in YES_WORDS for w in answer):
+            save_user_name(name)
+            return name
+        if any(w in NO_WORDS for w in answer):
+            speak("OK, let us try again. What's your name?")
+            wait_for_speech()
+    speak("I will call you engineer Marwan for now")
+    return "Marwan"
+
+user_name = load_user_name()
+if not user_name:
+    user_name = ask_user_name()
+
+print("Welcome " + user_name + "! Rex is online.")
+speak("Welcome engineer " + user_name + ". Rex is online. What would you like to do now?")
 print("I am listening...")
 threading.Thread(target=internet_watcher, daemon=True).start()
 
