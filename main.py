@@ -704,3 +704,7 @@ with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="int16") as stream
                 frames = []
                 speaking = False
                 silent = 0
+
+How to run: install Python, then run: pip install SpeechRecognition pyautogui sounddevice numpy
+
+Create a file named games.json next to main.py with the full paths of your games.
